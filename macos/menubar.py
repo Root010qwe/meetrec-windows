@@ -8,22 +8,48 @@ _info = NSBundle.mainBundle().infoDictionary()
 _info["LSUIElement"] = "1"  # без иконки в Dock
 import rumps
 
-HERE = Path(__file__).resolve().parent.parent
+HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(HERE))
 import meetrec as M  # noqa: E402
 
+FROZEN = getattr(sys, "frozen", False)
 PY = sys.executable
 SCRIPT = str(HERE / "meetrec.py")
+SETTINGS = M.STATE_DIR / "settings.json"
 SCHED_PLIST = Path.home() / "Library/LaunchAgents/org.meetrec.schedule.plist"
 UID = os.getuid()
 
 IDLE, REC, BUSY = "◉ Meetrec", "🔴", "⏳"
 
 
+def cli_cmd(*args):
+    return [PY, *args] if FROZEN else [PY, SCRIPT, *args]
+
+
+def cli_env():
+    return {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"} if FROZEN else None
+
+
+def save_macos_settings(data):
+    cur = {}
+    if SETTINGS.exists():
+        try:
+            cur = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            cur = {}
+    cur.update(data)
+    if "local_dir" in cur and cur["local_dir"]:
+        cur["registry_local"] = str(Path(os.path.expanduser(cur["local_dir"])) / "реестр.csv")
+    tmp = SETTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(SETTINGS)
+    M.CFG.update(cur)
+
+
 def run_bg(*args):
     """Запустить meetrec в фоне, независимо от приложения (запись не прервётся при выходе из меню)."""
-    subprocess.Popen([PY, SCRIPT, *args], stdout=subprocess.DEVNULL, stderr=open(M.LOG, "a"),
-                     start_new_session=True, cwd=str(HERE))
+    subprocess.Popen(cli_cmd(*args), stdout=subprocess.DEVNULL, stderr=open(M.LOG, "a"),
+                     start_new_session=True, cwd=str(Path.home()), env=cli_env())
 
 
 def clipboard():
@@ -87,6 +113,7 @@ class App(rumps.App):
             rumps.MenuItem("📄 Открыть реестр", callback=self.on_open_registry),
             rumps.MenuItem("☁️ Папка записей в Nextcloud", callback=self.on_open_nc),
             rumps.MenuItem("📁 Локальная папка записей", callback=lambda _: subprocess.run(["open", os.path.expanduser(M.CFG["local_dir"])])),
+            rumps.MenuItem("⚙️ Выбрать папку для сохранения видео…", callback=self.on_choose_folder),
             None,
             rumps.MenuItem("Лог", callback=lambda _: subprocess.run(["open", "-a", "Console", str(M.LOG)])),
             rumps.MenuItem("Проверить Nextcloud", callback=self.on_test_nc),
@@ -214,7 +241,7 @@ class App(rumps.App):
             with SCHED_PLIST.open("wb") as file:
                 plistlib.dump({
                     "Label": "org.meetrec.schedule",
-                    "ProgramArguments": [PY, SCRIPT, "schedule"],
+                    "ProgramArguments": cli_cmd("schedule"),
                     "StartInterval": 60,
                     "StandardOutPath": str(M.LOG),
                     "StandardErrorPath": str(M.LOG),
@@ -266,10 +293,38 @@ class App(rumps.App):
         import urllib.parse
         subprocess.run(["open", f"{M.CFG['nextcloud_url']}/apps/files/?dir=/{urllib.parse.quote(root)}"])
 
+    def on_choose_folder(self, _):
+        cur_dir = Path(os.path.expanduser(M.CFG["local_dir"]))
+        cur_dir.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run(
+            ["osascript", "-e", f'POSIX path of (choose folder with prompt "Выберите папку для сохранения видео" default location (POSIX file "{cur_dir}"))'],
+            capture_output=True, text=True,
+        )
+        chosen = r.stdout.strip()
+        if not chosen:
+            return
+        folder = Path(chosen)
+        folder.mkdir(parents=True, exist_ok=True)
+        save_macos_settings({"local_dir": str(folder)})
+        M.notify(f"Папка для видео: {folder}")
+
     def on_test_nc(self, _):
-        r = subprocess.run([PY, SCRIPT, "test-nextcloud"], capture_output=True, text=True, timeout=120)
+        r = subprocess.run(cli_cmd("test-nextcloud"), capture_output=True, text=True, timeout=120, env=cli_env())
         rumps.alert("Nextcloud", (r.stdout or r.stderr).strip()[-400:])
 
 
+CLI_COMMANDS = {"setup", "join", "record", "stop", "upload", "retry", "rebuild-registry", "schedule", "status", "test-nextcloud", "-h", "--help"}
+
+
 if __name__ == "__main__":
-    App().run()
+    if len(sys.argv) > 1 and sys.argv[1] in CLI_COMMANDS:
+        M.main()
+    else:
+        for helper in (
+            Path(sys.executable).resolve().parent.parent / "Resources/TrueConfLogMirror.app",
+            HERE / "dist/TrueConfLogMirror.app",
+        ):
+            if helper.is_dir():
+                subprocess.run(["open", "-g", str(helper)], capture_output=True)
+                break
+        App().run()

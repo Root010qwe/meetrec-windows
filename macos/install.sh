@@ -16,6 +16,14 @@ if [[ "${1:-}" == "--trueconf" ]]; then
     app="dist/TrueConfLogMirror.app"
     mkdir -p "$app/Contents/MacOS"
     cp macos/TrueConfLogMirror.plist "$app/Contents/Info.plist"
-    xcrun swiftc macos/TrueConfLogMirror.swift -o "$app/Contents/MacOS/TrueConfLogMirror"
+    if xcrun swiftc -target x86_64-apple-macosx11.0 macos/TrueConfLogMirror.swift -o "$app/Contents/MacOS/TrueConfLogMirror.x86_64" 2>/dev/null \
+       && xcrun swiftc -target arm64-apple-macosx11.0 macos/TrueConfLogMirror.swift -o "$app/Contents/MacOS/TrueConfLogMirror.arm64" 2>/dev/null; then
+        lipo -create -output "$app/Contents/MacOS/TrueConfLogMirror" \
+            "$app/Contents/MacOS/TrueConfLogMirror.x86_64" \
+            "$app/Contents/MacOS/TrueConfLogMirror.arm64"
+        rm -f "$app/Contents/MacOS/TrueConfLogMirror.x86_64" "$app/Contents/MacOS/TrueConfLogMirror.arm64"
+    else
+        xcrun swiftc macos/TrueConfLogMirror.swift -o "$app/Contents/MacOS/TrueConfLogMirror"
+    fi
     codesign --force --sign - "$app"
 fi

@@ -23,9 +23,10 @@ from xml.etree import ElementTree
 
 logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 WIN = sys.platform == "win32"
-CFG = json.loads((HERE / ("windows-config.json" if WIN else "config.json")).read_text(encoding="utf-8"))
+CFG_TEMPLATE = "windows-config.json" if WIN else ("config.json" if (HERE / "config.json").exists() else "config.example.json")
+CFG = json.loads((HERE / CFG_TEMPLATE).read_text(encoding="utf-8"))
 if WIN:
     STATE_DIR = Path(os.environ["LOCALAPPDATA"]) / "Meetrec"
     LOG = STATE_DIR / "meetrec.log"
@@ -41,6 +42,16 @@ else:
     STATE_DIR = Path.home() / "Library/Application Support/Meetrec macOS"
     LOG = Path.home() / "Library/Logs/meetrec-macos.log"
     LOG.parent.mkdir(parents=True, exist_ok=True)
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    settings = STATE_DIR / "settings.json"
+    if settings.exists():
+        try:
+            CFG.update(json.loads(settings.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError):
+            pass
+    if not CFG.get("local_dir"):
+        CFG["local_dir"] = "~/Movies/Meetrec"
+    CFG["registry_local"] = str(Path(os.path.expanduser(CFG["local_dir"])) / "реестр.csv")
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 LOCK = STATE_DIR / "recording.lock"
 STOP_FLAG = STATE_DIR / "stop.flag"
