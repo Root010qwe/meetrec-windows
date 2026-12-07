@@ -13,6 +13,7 @@
   "trueconf_exe": "",
   "trueconf_logs": "%LOCALAPPDATA%/TrueConf/Client/logs",
   "telemost_log": "",
+  "telemost_exe": "",
   "obs_exe": "",
   "obs_profile": "Meetrec Windows",
   "obs_collection": "Meetrec Windows",

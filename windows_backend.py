@@ -166,23 +166,25 @@ def platform_of(url):
 def open_meeting(url, pk="trueconf"):
     url = valid_url(url)
     if pk == "trueconf" and url.lower().startswith("trueconf:") and M.CFG["trueconf_exe"]:
-        exe = validate_trueconf_exe(M.CFG["trueconf_exe"])
+        exe = validate_client_exe(M.CFG["trueconf_exe"], "trueconf")
         subprocess.Popen([str(exe), "trueconf", url], cwd=exe.parent)
     else:
+        if pk == "telemost" and M.CFG["telemost_exe"] and not app_running(M.PLATFORMS[pk]["bundle"]):
+            open_telemost()
         os.startfile(url)
 
 
-def validate_trueconf_exe(value):
+def validate_client_exe(value, pk):
     exe = Path(value)
-    if not exe.is_absolute() or exe.name.lower() not in EXES["trueconf"] or not exe.is_file():
-        raise ValueError("Выберите существующий TrueConf.exe или TrueConf Client.exe.")
+    if not exe.is_absolute() or exe.name.lower() not in EXES[pk] or not exe.is_file():
+        raise ValueError(f"Выберите исполняемый файл {M.PLATFORMS[pk]['name']}.")
     return exe
 
 
 def open_trueconf(path=None):
     path = M.CFG["trueconf_exe"] if path is None else path
     if path:
-        os.startfile(validate_trueconf_exe(path))
+        os.startfile(validate_client_exe(path, "trueconf"))
         return
     for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         if root := os.environ.get(key):
@@ -191,6 +193,20 @@ def open_trueconf(path=None):
                 os.startfile(exe)
                 return
     raise RuntimeError("Установите настольный клиент TrueConf с рабочей гостевой страницы или сайта TrueConf")
+
+
+def open_telemost(path=None):
+    path = M.CFG["telemost_exe"] if path is None else path
+    if path:
+        os.startfile(validate_client_exe(path, "telemost"))
+        return
+    for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        if root := os.environ.get(key):
+            exe = Path(root) / "Yandex/YandexTelemost/YandexTelemost.exe"
+            if exe.is_file():
+                os.startfile(exe)
+                return
+    raise RuntimeError("Установите Яндекс Телемост или укажите путь к YandexTelemost.exe.")
 
 
 def acquire_lock():

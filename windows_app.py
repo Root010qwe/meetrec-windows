@@ -19,6 +19,7 @@ import meetrec as M
 import windows_backend as backend
 
 TITLE = "Запись встреч"
+SHOW_WINDOW_EVENT = "Local\\Meetrec.Windows.ShowWindow"
 SETTINGS = M.STATE_DIR / "settings.json"
 BG, TEXT, MUTED, ACCENT = "#F3F6FB", "#13243E", "#465975", "#2554D7"
 PHASES = {"joining": "Ожидает входа во встречу", "preparing": "Подготавливает OBS",
@@ -51,8 +52,9 @@ def save_settings(data):
 
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, show_event):
         self.root = root
+        self.show_event = show_event
         self.window = None
         self.window_kind = ""
         self.worker = None
@@ -82,12 +84,20 @@ class App:
             item("Настройки", self.send(self.settings_dialog)),
             item("Выход", self.send(self.exit)),
         ))
-        self.tray_thread = threading.Thread(target=self.tray.run, daemon=True)
+        self.tray_thread = threading.Thread(target=self.run_tray, daemon=True)
         self.tray_thread.start()
         self.root.after(150, self.poll)
         self.root.after(30000, self.retry_tick)
-        if not self.ready():
+        if not self.ready() and "trueconf_exe" not in read_json(SETTINGS):
             self.settings_dialog(first=True)
+        else:
+            self.join_dialog()
+
+    def run_tray(self):
+        try:
+            self.tray.run()
+        except Exception as exc:
+            M.log(f"Не удалось запустить значок Meetrec: {exc}")
 
     def send(self, action):
         return lambda _icon, _item: self.actions.put(action)
@@ -186,7 +196,9 @@ class App:
         ttk.Label(body, textvariable=note, style="Muted.TLabel", wraplength=455).pack(anchor="w", pady=(8, 15))
         row = ttk.Frame(body)
         row.pack(fill="x")
-        ttk.Button(row, text="Отмена", command=self.close_window).pack(side="right", padx=(8, 0))
+        ttk.Button(row, text="Настройки", command=self.settings_dialog).pack(side="left")
+        ttk.Button(row, text="Закрыть", command=self.close_window).pack(side="right", padx=(8, 0))
+        ttk.Button(body, text="Записать открытую встречу", command=self.record_open).pack(anchor="w", pady=(8, 0))
 
         def join():
             try:
@@ -267,6 +279,7 @@ class App:
                         variable=microphone).pack(anchor="w", pady=(5, 6))
         obs_path = tk.StringVar(value=M.CFG["obs_exe"])
         trueconf_path = tk.StringVar(value=M.CFG["trueconf_exe"])
+        telemost_path = tk.StringVar(value=M.CFG["telemost_exe"])
 
         def exe_field(label, variable, filetypes):
             ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
@@ -287,6 +300,8 @@ class App:
             exe_field("Путь к obs64.exe", obs_path, [("OBS Studio", "obs64.exe"), ("Приложения", "*.exe")])
         exe_field("Путь к TrueConf.exe (необязательно)", trueconf_path,
                   [("TrueConf", ("TrueConf.exe", "TrueConf Client.exe")), ("Приложения", "*.exe")])
+        exe_field("Путь к YandexTelemost.exe (необязательно)", telemost_path,
+                  [("Телемост", "YandexTelemost.exe"), ("Приложения", "*.exe")])
         status = tk.StringVar()
         ttk.Label(body, textvariable=status, style="Muted.TLabel", wraplength=455).pack(fill="x", pady=(3, 8))
         row = ttk.Frame(body)
@@ -327,6 +342,12 @@ class App:
             except (RuntimeError, ValueError, OSError) as exc:
                 status.set(str(exc))
 
+        def telemost():
+            try:
+                backend.open_telemost(telemost_path.get().strip())
+            except (RuntimeError, ValueError, OSError) as exc:
+                status.set(str(exc))
+
         def check_obs():
             save_settings({"obs_exe": obs_path.get().strip()})
             run_check(backend.prepare_obs)
@@ -335,7 +356,8 @@ class App:
             address = fields["nextcloud_url"].get().strip()
             folder = fields["nextcloud_root"].get().strip(" /")
             data = {"nextcloud_url": "", "nextcloud_root": "", "mic_alert": microphone.get(),
-                    "obs_exe": obs_path.get().strip(), "trueconf_exe": trueconf_path.get().strip()}
+                    "obs_exe": obs_path.get().strip(), "trueconf_exe": trueconf_path.get().strip(),
+                    "telemost_exe": telemost_path.get().strip()}
 
             def commit():
                 try:
@@ -347,13 +369,13 @@ class App:
                     status.set("Не удалось сохранить настройки Windows. Проверьте доступ к профилю пользователя.")
                     return
                 self.close_window()
-                self.toast("Настройки сохранены. Открывайте Meetrec через значок рядом с часами.")
-                if first:
-                    self.join_dialog()
+                self.toast("Настройки сохранены")
+                self.join_dialog()
 
             try:
-                if data["trueconf_exe"]:
-                    backend.validate_trueconf_exe(data["trueconf_exe"])
+                for pk in ("trueconf", "telemost"):
+                    if path := data[f"{pk}_exe"]:
+                        backend.validate_client_exe(path, pk)
                 if not address and not folder:
                     commit()
                     return
@@ -387,11 +409,14 @@ class App:
 
         buttons = [ttk.Button(row, text=label, command=action, style=style) for label, action, style in (
             ("Открыть TrueConf", trueconf, "TButton"),
+            ("Открыть Телемост", telemost, "TButton"),
             ("Подготовить OBS", check_obs, "TButton"),
-            ("Проверить и сохранить", save, "Primary.TButton"),
         )]
         for button in buttons:
             button.pack(side="left", padx=(0, 6))
+        save_button = ttk.Button(body, text="Проверить и сохранить", command=save, style="Primary.TButton")
+        save_button.pack(anchor="e", pady=(8, 0))
+        buttons.append(save_button)
 
     def start(self, label, fn, *, quiet=False):
         if self.worker or backend.busy():
@@ -464,6 +489,11 @@ class App:
         button.pack(side="right")
 
     def poll(self):
+        if win32event.WaitForSingleObject(self.show_event, 0) == win32event.WAIT_OBJECT_0:
+            if self.window:
+                self.bring_forward()
+            else:
+                self.join_dialog()
         while True:
             try:
                 action = self.actions.get_nowait()
@@ -589,20 +619,22 @@ def main():
     backend.configure()
     if len(sys.argv) > 1:
         return run_cli()
+    show_event = win32event.CreateEvent(None, False, False, SHOW_WINDOW_EVENT)
     handle = win32event.CreateMutex(None, True, "Local\\Meetrec.Windows.UI")
-    if win32api.GetLastError() == 183:
-        handle.Close()
-        return 0
     try:
+        if win32api.GetLastError() == 183:
+            win32event.SetEvent(show_event)
+            return 0
         root = tk.Tk()
         root.withdraw()
         root.report_callback_exception = lambda _, value, __: M.log(f"Windows UI: {value}")
-        app = App(root)
+        App(root, show_event)
         M.log("Значок Meetrec запущен")
         root.mainloop()
         return 0
     finally:
         handle.Close()
+        show_event.Close()
 
 
 if __name__ == "__main__":
