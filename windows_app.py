@@ -150,7 +150,7 @@ class App:
             self.window = None
             self.window_kind = ""
 
-    def dialog(self, kind, title, caption):
+    def dialog(self, kind, title, caption, *, scrollable=False):
         if self.window_kind == kind:
             self.bring_forward()
             return None
@@ -158,28 +158,67 @@ class App:
         window = self.window = tk.Toplevel(self.root)
         self.window_kind = kind
         window.title(f"{title} · {TITLE}")
-        window.minsize(510, 0)
-        window.resizable(True, False)
+        window.minsize(510, 320 if scrollable else 0)
+        window.resizable(True, scrollable)
         window.configure(bg=BG)
         window.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         window.bind("<Escape>", lambda _event: self.hide_to_tray())
         window.bind("<Unmap>", self._on_window_unmap)
-        head = tk.Frame(window, bg="#192B49", padx=23, pady=17)
+        head = tk.Frame(window, bg="#192B49", padx=20, pady=12 if scrollable else 17)
         head.pack(fill="x")
-        tk.Label(head, text=title, bg="#192B49", fg="white", font=("Segoe UI Semibold", 18)).pack(anchor="w")
+        tk.Label(head, text=title, bg="#192B49", fg="white", font=("Segoe UI Semibold", 16 if scrollable else 18)).pack(anchor="w")
         tk.Label(head, text=caption, bg="#192B49", fg="#DCE8FF", justify="left",
-                 wraplength=460, font=("Segoe UI", 10)).pack(anchor="w", pady=(3, 0))
-        body = ttk.Frame(window, padding=(23, 17, 23, 20))
-        body.pack(fill="both", expand=True)
+                 wraplength=460, font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 0))
+        footer = None
+        if scrollable:
+            footer = ttk.Frame(window, padding=(20, 8, 20, 14))
+            footer.pack(side="bottom", fill="x")
+            tk.Frame(window, bg="#D8E0ED", height=1).pack(side="bottom", fill="x")
+            container = ttk.Frame(window)
+            container.pack(side="top", fill="both", expand=True)
+            canvas = tk.Canvas(container, bg=BG, highlightthickness=0, bd=0)
+            scrollbar = ttk.Scrollbar(container, orient="vertical", command=canvas.yview)
+            canvas.configure(yscrollcommand=scrollbar.set)
+            scrollbar.pack(side="right", fill="y")
+            canvas.pack(side="left", fill="both", expand=True)
+            body = ttk.Frame(canvas, padding=(20, 12, 16, 12))
+            canvas_window = canvas.create_window((0, 0), window=body, anchor="nw")
+            body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+            canvas.bind("<Configure>", lambda e: canvas.itemconfigure(canvas_window, width=e.width))
+
+            def on_wheel(event):
+                if canvas.winfo_exists():
+                    delta = -int(event.delta / 120) if event.delta else (1 if event.num == 5 else -1)
+                    canvas.yview_scroll(delta or (-1 if event.delta > 0 else 1), "units")
+
+            window.bind("<MouseWheel>", on_wheel)
+        else:
+            body = ttk.Frame(window, padding=(23, 17, 23, 20))
+            body.pack(fill="both", expand=True)
+
         def place():
-            if window.winfo_exists():
-                x = max(12, (window.winfo_screenwidth() - window.winfo_width()) // 2)
-                y = max(12, (window.winfo_screenheight() - window.winfo_height() - 55) // 3)
+            if not window.winfo_exists():
+                return
+            window.update_idletasks()
+            sw, sh = window.winfo_screenwidth(), window.winfo_screenheight()
+            max_h = max(360, sh - 96)
+            req_w = max(530 if scrollable else 510, window.winfo_reqwidth())
+            req_h = window.winfo_reqheight()
+            if scrollable:
+                req_h = head.winfo_reqheight() + footer.winfo_reqheight() + body.winfo_reqheight() + 10
+                height = min(req_h, max_h)
+                width = min(max(req_w, 540), sw - 40)
+                x = max(12, (sw - width) // 2)
+                y = max(8, (sh - height - 48) // 2)
+                window.geometry(f"{width}x{height}+{x}+{y}")
+            else:
+                x = max(12, (sw - window.winfo_width()) // 2)
+                y = max(12, (sh - min(req_h, max_h) - 55) // 3)
                 window.geometry(f"+{x}+{y}")
 
-        window.after(100, place)
+        window.after(60, place)
         self.bring_forward()
-        return body
+        return (body, footer) if scrollable else body
 
     def hide_to_tray(self):
         if not self.window:
@@ -280,10 +319,12 @@ class App:
         if self.worker:
             self.activity_dialog()
             return
-        body = self.dialog("settings", "Первый запуск" if first else "Настройки",
-                           "Проверьте OBS. Nextcloud можно подключить для выгрузки записей.")
-        if body is None:
+        opened = self.dialog("settings", "Первый запуск" if first else "Настройки",
+                             "Проверьте OBS. Nextcloud можно подключить для выгрузки записей.",
+                             scrollable=True)
+        if opened is None:
             return
+        body, footer = opened
         fields = {}
         for key, label, value in (
             ("nextcloud_url", "Адрес Nextcloud", M.CFG["nextcloud_url"]),
@@ -291,11 +332,11 @@ class App:
             ("user", "Логин Nextcloud", backend.credential(M.CFG["nextcloud_user_key"]) or ""),
             ("password", "Пароль приложения Nextcloud", ""),
         ):
-            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
+            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 2))
             entry = ttk.Entry(body, width=54, show="•" if key == "password" else "")
             entry.insert(0, value)
             self.bind_paste(entry)
-            entry.pack(fill="x", pady=(0, 8))
+            entry.pack(fill="x", pady=(0, 6))
             fields[key] = entry
         notes = ttk.Frame(body)
         notes.pack(fill="x")
@@ -311,16 +352,16 @@ class App:
         ttk.Button(notes, text="Где взять пароль Nextcloud", command=cloud_security).pack(side="right")
         microphone = tk.BooleanVar(value=M.CFG.get("mic_alert", False))
         ttk.Checkbutton(body, text="Уведомлять, когда включён мой микрофон",
-                        variable=microphone).pack(anchor="w", pady=(5, 6))
+                        variable=microphone).pack(anchor="w", pady=(3, 4))
         local_dir_path = tk.StringVar(value=M.CFG["local_dir"])
         obs_path = tk.StringVar(value=M.CFG["obs_exe"])
         trueconf_path = tk.StringVar(value=M.CFG["trueconf_exe"])
         telemost_path = tk.StringVar(value=M.CFG["telemost_exe"])
 
         def dir_field(label, variable):
-            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
+            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 2))
             picker = ttk.Frame(body)
-            picker.pack(fill="x", pady=(0, 8))
+            picker.pack(fill="x", pady=(0, 6))
             entry = ttk.Entry(picker, textvariable=variable)
             self.bind_paste(entry)
             entry.pack(side="left", fill="x", expand=True)
@@ -335,9 +376,9 @@ class App:
             ttk.Button(picker, text="Выбрать…", command=choose).pack(side="right", padx=(6, 0))
 
         def exe_field(label, variable, filetypes):
-            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
+            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 2))
             picker = ttk.Frame(body)
-            picker.pack(fill="x", pady=(0, 8))
+            picker.pack(fill="x", pady=(0, 6))
             entry = ttk.Entry(picker, textvariable=variable)
             self.bind_paste(entry)
             entry.pack(side="left", fill="x", expand=True)
@@ -357,8 +398,8 @@ class App:
         exe_field("Путь к YandexTelemost.exe (необязательно)", telemost_path,
                   [("Телемост", "YandexTelemost.exe"), ("Приложения", "*.exe")])
         status = tk.StringVar()
-        ttk.Label(body, textvariable=status, style="Muted.TLabel", wraplength=455).pack(fill="x", pady=(3, 8))
-        row = ttk.Frame(body)
+        ttk.Label(footer, textvariable=status, style="Muted.TLabel", wraplength=480).pack(fill="x", pady=(0, 6))
+        row = ttk.Frame(footer)
         row.pack(fill="x")
         window = self.window
 
@@ -472,12 +513,13 @@ class App:
         )]
         for button in buttons:
             button.pack(side="left", padx=(0, 6))
-        bottom_row = ttk.Frame(body)
+        bottom_row = ttk.Frame(footer)
         bottom_row.pack(fill="x", pady=(8, 0))
         ttk.Button(bottom_row, text="Свернуть в трей", command=self.hide_to_tray).pack(side="left")
         save_button = ttk.Button(bottom_row, text="Проверить и сохранить", command=save, style="Primary.TButton")
         save_button.pack(side="right")
         buttons.append(save_button)
+        window.bind("<Return>", lambda _event: save_button.invoke())
 
     def start(self, label, fn, *, quiet=False):
         if self.worker or backend.busy():

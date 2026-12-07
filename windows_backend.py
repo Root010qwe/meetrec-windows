@@ -495,6 +495,13 @@ class PrivateNextcloud(M.NC):
         self.user = user
         self.auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
         self.dav = f"{self.base}/remote.php/dav/files/{quote(user, safe='')}"
+        if "@" in user:
+            with contextlib.suppress(Exception):
+                _, raw = self.req("GET", f"{self.base}/ocs/v1.php/cloud/user?format=json")
+                uid = (json.loads(raw).get("ocs", {}).get("data") or {}).get("id")
+                if uid:
+                    self.user = uid
+                    self.dav = f"{self.base}/remote.php/dav/files/{quote(uid, safe='')}"
 
     def public_link(self, path):
         query = b'<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>'
