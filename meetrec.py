@@ -19,6 +19,7 @@
 import argparse, base64, csv, datetime as dt, html, json, logging, os, re, signal, ssl, subprocess, sys, time
 import urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
+from xml.etree import ElementTree
 
 logging.getLogger("obsws_python").setLevel(logging.CRITICAL)
 
@@ -34,8 +35,9 @@ if WIN:
     for key in ("trueconf_logs", "local_dir", "registry_local"):
         CFG[key] = os.path.expandvars(CFG[key])
 else:
-    STATE_DIR = Path.home() / "Library/Application Support/meetrec"
-    LOG = Path.home() / "Library/Logs/meetrec.log"
+    STATE_DIR = Path.home() / "Library/Application Support/Meetrec macOS"
+    LOG = Path.home() / "Library/Logs/meetrec-macos.log"
+    LOG.parent.mkdir(parents=True, exist_ok=True)
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 LOCK = STATE_DIR / "recording.lock"
 STOP_FLAG = STATE_DIR / "stop.flag"
@@ -70,7 +72,7 @@ def notify(text, title="Запись Meetrec", sound=None):
 
 def vault(key):
     """Через тот же Python, что и скрипт: из launchd системный python3 не запускает vault."""
-    if not key:
+    if not key or not Path(VAULT).is_file():
         return None
     r = subprocess.run([sys.executable, VAULT, "get", key], capture_output=True, text=True)
     return r.stdout.strip() or None
@@ -533,6 +535,8 @@ def cmd_setup(_a):
 class NC:
     def __init__(self):
         self.base = CFG["nextcloud_url"].rstrip("/")
+        if not self.base.startswith("https://") or not CFG["nextcloud_root"].strip("/"):
+            raise RuntimeError("Укажите URL и папку Nextcloud в настройках")
         self.user, pw = vault(CFG["nextcloud_user_key"]), vault(CFG["nextcloud_pass_key"])
         if not self.user or not pw:
             raise RuntimeError("Не настроены логин и пароль приложения Nextcloud" if WIN else
@@ -606,6 +610,14 @@ class NC:
             return []
 
     def public_link(self, path):
+        if not WIN:
+            body = b'<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>'
+            _, response = self.req("PROPFIND", self.path_url(path), data=body,
+                                   headers={"Depth": "0", "Content-Type": "application/xml"})
+            file_id = ElementTree.fromstring(response).findtext(".//{http://owncloud.org/ns}fileid")
+            if not file_id or not file_id.isdigit():
+                raise RuntimeError("Nextcloud не вернул идентификатор файла")
+            return f"{self.base}/f/{file_id}"
         for s in self.shares(path):
             if s.get("share_type") == 3:
                 return s["url"]
@@ -746,7 +758,7 @@ def upload_and_register(path, title, start, end, conf_id="", platform="", *, loc
             log(f"Nextcloud: загружаю {folder}/{fname} ({row['Размер, МБ']} МБ)")
             nc.put_file(path, f"{folder}/{fname}")
         row["Папка"] = folder
-        row["Публичная ссылка"] = nc.public_link(f"{folder}/{fname}" if WIN else folder)
+        row["Публичная ссылка"] = nc.public_link(f"{folder}/{fname}")
         row["Статус"] = "загружено"
         reg_publish(nc, reg_upsert(row))
         if CFG.get("delete_local_after_upload"):
@@ -941,7 +953,10 @@ def record_session(tcs, title, conf_id, until=None, pk="trueconf"):
     time.sleep(2)
     log(f"■ Запись остановлена ({reason}): {out}")
     if out and out.exists() and out.stat().st_size > 50_000:
-        upload_and_register(out, title, start, end, conf_id, pf["name"])
+        cloud_configured = bool(CFG["nextcloud_url"] and CFG["nextcloud_root"])
+        upload_and_register(out, title, start, end, conf_id, pf["name"], local_only=not cloud_configured)
+        if not cloud_configured:
+            notify(f"Запись сохранена на Mac: {out.name}")
     else:
         notify("Запись пустая или не найдена — см. лог", sound="Basso")
 
