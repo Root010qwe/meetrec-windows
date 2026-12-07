@@ -31,9 +31,12 @@ if WIN:
     LOG = STATE_DIR / "meetrec.log"
     settings = STATE_DIR / "settings.json"
     if settings.exists():
-        CFG.update(json.loads(settings.read_text(encoding="utf-8")))
+        CFG.update(json.loads(settings.read_text(encoding="utf-8-sig")))
     for key in ("trueconf_logs", "local_dir", "registry_local"):
         CFG[key] = os.path.expandvars(CFG[key])
+    if not CFG.get("local_dir"):
+        CFG["local_dir"] = str(STATE_DIR / "Recordings")
+    CFG["registry_local"] = str(Path(CFG["local_dir"]) / "реестр.csv")
 else:
     STATE_DIR = Path.home() / "Library/Application Support/Meetrec macOS"
     LOG = Path.home() / "Library/Logs/meetrec-macos.log"

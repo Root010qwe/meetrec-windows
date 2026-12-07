@@ -35,14 +35,32 @@ def indicator(color):
     return image
 
 
+DEFAULT_LOCAL_DIR = str(M.STATE_DIR / "Recordings")
+
+
 def read_json(path):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
 
 
+def normalize_local_dir(value):
+    expanded = os.path.expandvars((value or "").strip()).strip('"')
+    path = Path(expanded) if expanded else Path(DEFAULT_LOCAL_DIR)
+    if not path.is_absolute():
+        raise ValueError("Укажите полный путь к папке для сохранения записей.")
+    if path.exists() and not path.is_dir():
+        raise ValueError("Путь для сохранения записей должен указывать на папку.")
+    return str(path)
+
+
 def save_settings(data):
+    data = dict(data)
+    if "local_dir" in data:
+        local_dir = normalize_local_dir(data["local_dir"])
+        data["local_dir"] = local_dir
+        data["registry_local"] = str(Path(local_dir) / "реестр.csv")
     current = read_json(SETTINGS)
     current.update(data)
     updated = SETTINGS.with_suffix(".tmp")
@@ -143,8 +161,9 @@ class App:
         window.minsize(510, 0)
         window.resizable(True, False)
         window.configure(bg=BG)
-        window.protocol("WM_DELETE_WINDOW", self.close_window)
-        window.bind("<Escape>", lambda _event: self.close_window())
+        window.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
+        window.bind("<Escape>", lambda _event: self.hide_to_tray())
+        window.bind("<Unmap>", self._on_window_unmap)
         head = tk.Frame(window, bg="#192B49", padx=23, pady=17)
         head.pack(fill="x")
         tk.Label(head, text=title, bg="#192B49", fg="white", font=("Segoe UI Semibold", 18)).pack(anchor="w")
@@ -161,6 +180,18 @@ class App:
         window.after(100, place)
         self.bring_forward()
         return body
+
+    def hide_to_tray(self):
+        if not self.window:
+            return
+        self.close_window()
+        self.toast("Meetrec свёрнут в трей. Откройте через значок у часов или запустите Meetrec.exe.")
+
+    def _on_window_unmap(self, event):
+        if self.window and event.widget == self.window:
+            with contextlib.suppress(tk.TclError):
+                if self.window.state() == "iconic":
+                    self.root.after_idle(self.hide_to_tray)
 
     def bring_forward(self):
         window = self.window
@@ -197,8 +228,12 @@ class App:
         row = ttk.Frame(body)
         row.pack(fill="x")
         ttk.Button(row, text="Настройки", command=self.settings_dialog).pack(side="left")
-        ttk.Button(row, text="Закрыть", command=self.close_window).pack(side="right", padx=(8, 0))
-        ttk.Button(body, text="Записать открытую встречу", command=self.record_open).pack(anchor="w", pady=(8, 0))
+        ttk.Button(row, text="Свернуть в трей", command=self.hide_to_tray).pack(side="right", padx=(8, 0))
+        sub_row = ttk.Frame(body)
+        sub_row.pack(fill="x", pady=(8, 0))
+        ttk.Button(sub_row, text="Записать открытую встречу", command=self.record_open).pack(side="left")
+        ttk.Button(sub_row, text="Папка записей", command=self.open_folder).pack(side="left", padx=(6, 0))
+        ttk.Button(sub_row, text="Выход", command=self.exit).pack(side="right")
 
         def join():
             try:
@@ -277,9 +312,27 @@ class App:
         microphone = tk.BooleanVar(value=M.CFG.get("mic_alert", False))
         ttk.Checkbutton(body, text="Уведомлять, когда включён мой микрофон",
                         variable=microphone).pack(anchor="w", pady=(5, 6))
+        local_dir_path = tk.StringVar(value=M.CFG["local_dir"])
         obs_path = tk.StringVar(value=M.CFG["obs_exe"])
         trueconf_path = tk.StringVar(value=M.CFG["trueconf_exe"])
         telemost_path = tk.StringVar(value=M.CFG["telemost_exe"])
+
+        def dir_field(label, variable):
+            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
+            picker = ttk.Frame(body)
+            picker.pack(fill="x", pady=(0, 8))
+            entry = ttk.Entry(picker, textvariable=variable)
+            self.bind_paste(entry)
+            entry.pack(side="left", fill="x", expand=True)
+
+            def choose():
+                current = os.path.expandvars(variable.get().strip())
+                initial = current if current and Path(current).is_dir() else DEFAULT_LOCAL_DIR
+                path = filedialog.askdirectory(parent=self.window, title=label, initialdir=initial)
+                if path:
+                    variable.set(str(Path(path)))
+
+            ttk.Button(picker, text="Выбрать…", command=choose).pack(side="right", padx=(6, 0))
 
         def exe_field(label, variable, filetypes):
             ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
@@ -296,6 +349,7 @@ class App:
 
             ttk.Button(picker, text="Выбрать…", command=choose).pack(side="right", padx=(6, 0))
 
+        dir_field("Папка для сохранения видео на компьютере", local_dir_path)
         if M.CFG["obs_exe"] or not backend.obs_exe():
             exe_field("Путь к obs64.exe", obs_path, [("OBS Studio", "obs64.exe"), ("Приложения", "*.exe")])
         exe_field("Путь к TrueConf.exe (необязательно)", trueconf_path,
@@ -320,8 +374,8 @@ class App:
             def finish(text, ok):
                 self.worker = None
                 if window.winfo_exists():
-                    window.protocol("WM_DELETE_WINDOW", self.close_window)
-                    window.bind("<Escape>", lambda _event: self.close_window())
+                    window.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
+                    window.bind("<Escape>", lambda _event: self.hide_to_tray())
                     for control in buttons:
                         control.state(["!disabled"])
                     status.set(text)
@@ -356,23 +410,27 @@ class App:
             address = fields["nextcloud_url"].get().strip()
             folder = fields["nextcloud_root"].get().strip(" /")
             data = {"nextcloud_url": "", "nextcloud_root": "", "mic_alert": microphone.get(),
+                    "local_dir": local_dir_path.get(),
                     "obs_exe": obs_path.get().strip(), "trueconf_exe": trueconf_path.get().strip(),
                     "telemost_exe": telemost_path.get().strip()}
 
             def commit():
                 try:
+                    Path(data["local_dir"]).mkdir(parents=True, exist_ok=True)
                     if address:
                         backend.save_credential(M.CFG["nextcloud_user_key"], user)
                         backend.save_credential(M.CFG["nextcloud_pass_key"], password)
                     save_settings(data)
-                except (OSError, backend.pywintypes.error):
-                    status.set("Не удалось сохранить настройки Windows. Проверьте доступ к профилю пользователя.")
+                except (OSError, ValueError, backend.pywintypes.error) as exc:
+                    status.set(f"Не удалось сохранить настройки: {exc}")
                     return
                 self.close_window()
                 self.toast("Настройки сохранены")
                 self.join_dialog()
 
             try:
+                data["local_dir"] = normalize_local_dir(data["local_dir"])
+                Path(data["local_dir"]).mkdir(parents=True, exist_ok=True)
                 for pk in ("trueconf", "telemost"):
                     if path := data[f"{pk}_exe"]:
                         backend.validate_client_exe(path, pk)
@@ -386,7 +444,7 @@ class App:
                     password = backend.credential(M.CFG["nextcloud_pass_key"])
                 if not folder or any(part in {"", ".", ".."} for part in folder.split("/")) or not user or not password:
                     raise ValueError("Укажите папку, логин и пароль приложения Nextcloud.")
-            except ValueError as exc:
+            except (ValueError, OSError) as exc:
                 status.set(str(exc))
                 return
             data.update(nextcloud_url=url, nextcloud_root=folder)
@@ -414,8 +472,11 @@ class App:
         )]
         for button in buttons:
             button.pack(side="left", padx=(0, 6))
-        save_button = ttk.Button(body, text="Проверить и сохранить", command=save, style="Primary.TButton")
-        save_button.pack(anchor="e", pady=(8, 0))
+        bottom_row = ttk.Frame(body)
+        bottom_row.pack(fill="x", pady=(8, 0))
+        ttk.Button(bottom_row, text="Свернуть в трей", command=self.hide_to_tray).pack(side="left")
+        save_button = ttk.Button(bottom_row, text="Проверить и сохранить", command=save, style="Primary.TButton")
+        save_button.pack(side="right")
         buttons.append(save_button)
 
     def start(self, label, fn, *, quiet=False):
@@ -447,7 +508,7 @@ class App:
         if body is None:
             return
         ttk.Label(body, textvariable=self.status, wraplength=445).pack(fill="x", pady=(0, 15))
-        ttk.Button(body, text="Свернуть в трей", command=self.close_window).pack(side="right")
+        ttk.Button(body, text="Свернуть в трей", command=self.hide_to_tray).pack(side="right")
         ttk.Button(body, text="Остановить / отменить", command=self.stop).pack(side="right", padx=(0, 8))
 
     def stop(self):
