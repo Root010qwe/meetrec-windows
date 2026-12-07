@@ -266,21 +266,27 @@ class App:
         ttk.Checkbutton(body, text="Уведомлять, когда включён мой микрофон",
                         variable=microphone).pack(anchor="w", pady=(5, 6))
         obs_path = tk.StringVar(value=M.CFG["obs_exe"])
-        if M.CFG["obs_exe"] or not backend.obs_exe():
-            ttk.Label(body, text="Путь к obs64.exe, если OBS установлен отдельно").pack(anchor="w", pady=(0, 4))
+        trueconf_path = tk.StringVar(value=M.CFG["trueconf_exe"])
+
+        def exe_field(label, variable, filetypes):
+            ttk.Label(body, text=label).pack(anchor="w", pady=(0, 4))
             picker = ttk.Frame(body)
             picker.pack(fill="x", pady=(0, 8))
-            entry = ttk.Entry(picker, textvariable=obs_path)
+            entry = ttk.Entry(picker, textvariable=variable)
             self.bind_paste(entry)
             entry.pack(side="left", fill="x", expand=True)
 
-            def choose_obs():
-                path = filedialog.askopenfilename(parent=self.window, title="Выберите obs64.exe",
-                                                  filetypes=[("OBS Studio", "obs64.exe"), ("Приложения", "*.exe")])
+            def choose():
+                path = filedialog.askopenfilename(parent=self.window, title=label, filetypes=filetypes)
                 if path:
-                    obs_path.set(path)
+                    variable.set(path)
 
-            ttk.Button(picker, text="Выбрать…", command=choose_obs).pack(side="right", padx=(6, 0))
+            ttk.Button(picker, text="Выбрать…", command=choose).pack(side="right", padx=(6, 0))
+
+        if M.CFG["obs_exe"] or not backend.obs_exe():
+            exe_field("Путь к obs64.exe", obs_path, [("OBS Studio", "obs64.exe"), ("Приложения", "*.exe")])
+        exe_field("Путь к TrueConf.exe (необязательно)", trueconf_path,
+                  [("TrueConf", ("TrueConf.exe", "TrueConf Client.exe")), ("Приложения", "*.exe")])
         status = tk.StringVar()
         ttk.Label(body, textvariable=status, style="Muted.TLabel", wraplength=455).pack(fill="x", pady=(3, 8))
         row = ttk.Frame(body)
@@ -317,8 +323,8 @@ class App:
 
         def trueconf():
             try:
-                backend.open_trueconf()
-            except RuntimeError as exc:
+                backend.open_trueconf(trueconf_path.get().strip())
+            except (RuntimeError, ValueError, OSError) as exc:
                 status.set(str(exc))
 
         def check_obs():
@@ -326,9 +332,32 @@ class App:
             run_check(backend.prepare_obs)
 
         def save():
+            address = fields["nextcloud_url"].get().strip()
+            folder = fields["nextcloud_root"].get().strip(" /")
+            data = {"nextcloud_url": "", "nextcloud_root": "", "mic_alert": microphone.get(),
+                    "obs_exe": obs_path.get().strip(), "trueconf_exe": trueconf_path.get().strip()}
+
+            def commit():
+                try:
+                    if address:
+                        backend.save_credential(M.CFG["nextcloud_user_key"], user)
+                        backend.save_credential(M.CFG["nextcloud_pass_key"], password)
+                    save_settings(data)
+                except (OSError, backend.pywintypes.error):
+                    status.set("Не удалось сохранить настройки Windows. Проверьте доступ к профилю пользователя.")
+                    return
+                self.close_window()
+                self.toast("Настройки сохранены. Открывайте Meetrec через значок рядом с часами.")
+                if first:
+                    self.join_dialog()
+
             try:
-                url = backend.nextcloud_url(fields["nextcloud_url"].get())
-                folder = fields["nextcloud_root"].get().strip(" /")
+                if data["trueconf_exe"]:
+                    backend.validate_trueconf_exe(data["trueconf_exe"])
+                if not address and not folder:
+                    commit()
+                    return
+                url = backend.nextcloud_url(address)
                 user = fields["user"].get().strip()
                 password = fields["password"].get()
                 if not password and url == M.CFG["nextcloud_url"] and user == backend.credential(M.CFG["nextcloud_user_key"]):
@@ -338,8 +367,7 @@ class App:
             except ValueError as exc:
                 status.set(str(exc))
                 return
-            data = {"nextcloud_url": url, "nextcloud_root": folder, "mic_alert": microphone.get(),
-                    "obs_exe": obs_path.get().strip()}
+            data.update(nextcloud_url=url, nextcloud_root=folder)
 
             def check_cloud():
                 client = backend.PrivateNextcloud(url, user, password)
@@ -354,19 +382,6 @@ class App:
                 if not visible:
                     raise RuntimeError("Папка Nextcloud недоступна. Проверьте название и права.")
                 return "Папка Nextcloud доступна"
-
-            def commit():
-                try:
-                    backend.save_credential(M.CFG["nextcloud_user_key"], user)
-                    backend.save_credential(M.CFG["nextcloud_pass_key"], password)
-                    save_settings(data)
-                except (OSError, backend.pywintypes.error):
-                    status.set("Не удалось сохранить настройки Windows. Проверьте доступ к профилю пользователя.")
-                    return
-                self.close_window()
-                self.toast("Настройки сохранены. Открывайте Meetrec через значок рядом с часами.")
-                if first:
-                    self.join_dialog()
 
             run_check(check_cloud, commit)
 
@@ -423,18 +438,23 @@ class App:
         caption = "MP4 и запись в реестре сохранены на компьютере."
         if not recording.audible:
             caption += " Проверьте звук собеседников в файле."
-        body = self.dialog("upload", "Загрузить запись в Nextcloud?", caption)
+        ready = self.ready()
+        title = "Загрузить запись в Nextcloud?" if ready else "Запись сохранена"
+        body = self.dialog("upload", title, caption)
         if body is None:
             return
         title = recording.title or recording.path.name
         ttk.Label(body, text=title, wraplength=450).pack(fill="x", pady=(0, 7))
-        ready = self.ready()
-        destination = f"Папка Nextcloud: {M.CFG['nextcloud_root']}" if ready else "Nextcloud можно подключить в настройках."
+        destination = f"Папка Nextcloud: {M.CFG['nextcloud_root']}" if ready else str(recording.path)
         ttk.Label(body, text=destination, style="Muted.TLabel", wraplength=450).pack(fill="x", pady=(0, 14))
         row = ttk.Frame(body)
         row.pack(fill="x")
         local = ttk.Button(row, text="Только на компьютере", command=self.close_window)
         local.pack(side="left")
+        local.focus_set()
+        if not ready:
+            ttk.Button(row, text="Открыть папку записей", command=self.open_folder).pack(side="right")
+            return
 
         def upload():
             self.close_window()
@@ -442,9 +462,6 @@ class App:
 
         button = ttk.Button(row, text="Загрузить в Nextcloud", command=upload, style="Primary.TButton")
         button.pack(side="right")
-        if not ready:
-            button.state(["disabled"])
-        local.focus_set()
 
     def poll(self):
         while True:

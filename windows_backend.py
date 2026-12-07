@@ -164,10 +164,26 @@ def platform_of(url):
 
 
 def open_meeting(url, pk="trueconf"):
-    os.startfile(valid_url(url))
+    url = valid_url(url)
+    if pk == "trueconf" and url.lower().startswith("trueconf:") and M.CFG["trueconf_exe"]:
+        exe = validate_trueconf_exe(M.CFG["trueconf_exe"])
+        subprocess.Popen([str(exe), "trueconf", url], cwd=exe.parent)
+    else:
+        os.startfile(url)
 
 
-def open_trueconf():
+def validate_trueconf_exe(value):
+    exe = Path(value)
+    if not exe.is_absolute() or exe.name.lower() not in EXES["trueconf"] or not exe.is_file():
+        raise ValueError("Выберите существующий TrueConf.exe или TrueConf Client.exe.")
+    return exe
+
+
+def open_trueconf(path=None):
+    path = M.CFG["trueconf_exe"] if path is None else path
+    if path:
+        os.startfile(validate_trueconf_exe(path))
+        return
     for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
         if root := os.environ.get(key):
             exe = Path(root) / "TrueConf/Client/TrueConf.exe"

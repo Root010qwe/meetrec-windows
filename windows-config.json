@@ -10,6 +10,7 @@
   "max_duration_hours": 5,
   "wait_join_minutes": 15,
   "trueconf_bundle": "org.trueconf.client",
+  "trueconf_exe": "",
   "trueconf_logs": "%LOCALAPPDATA%/TrueConf/Client/logs",
   "telemost_log": "",
   "obs_exe": "",
