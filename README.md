@@ -9,3 +9,7 @@ Meetrec записывает окно и звук встречи через OBS 
 - [Скачать Meetrec.exe и контрольную сумму](https://github.com/Root010qwe/meetrec-windows/releases/latest)
 - [Ручная установка](WINDOWS.md)
 - [Мастер-промпт для установки с ИИ](INSTALL-PROMPT.md)
+
+## Сборка из исходников
+
+Исходники Windows-версии лежат в корне репозитория. [Команды сборки для Windows](WINDOWS.md#сборка).

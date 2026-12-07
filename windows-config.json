@@ -1,0 +1,21 @@
+{
+  "nextcloud_url": "",
+  "nextcloud_root": "",
+  "nextcloud_user_key": "nextcloud/user",
+  "nextcloud_pass_key": "nextcloud/app-password",
+  "registry_remote_name": "Реестр записей Windows.xlsx",
+  "local_dir": "%LOCALAPPDATA%/Meetrec/Recordings",
+  "registry_local": "%LOCALAPPDATA%/Meetrec/Recordings/реестр.csv",
+  "delete_local_after_upload": false,
+  "max_duration_hours": 5,
+  "wait_join_minutes": 15,
+  "trueconf_bundle": "org.trueconf.client",
+  "trueconf_logs": "%LOCALAPPDATA%/TrueConf/Client/logs",
+  "telemost_log": "",
+  "obs_exe": "",
+  "obs_profile": "Meetrec Windows",
+  "obs_collection": "Meetrec Windows",
+  "obs_scene": "TrueConf",
+  "obs_fps": 12,
+  "mic_alert": false
+}
