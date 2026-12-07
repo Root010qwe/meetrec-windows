@@ -26,7 +26,9 @@ Meetrec записывает окно встречи и звук через OBS,
 
 ## Сборка
 
-В Windows с Python 3.13 x64 в папке исходников выполните:
+Откройте папку исходников в Windows с Python 3.13 x64. Если установлен GNU Make, выполните `make build`. Make установит зависимости из `requirements-windows.txt` и запустит `build-windows.ps1`, который упакует приложение через PyInstaller. Путь к другому интерпретатору можно передать как `make build PYTHON="C:/Python313/python.exe"`.
+
+Если GNU Make не установлен, выполните те же команды напрямую в PowerShell:
 
 ```powershell
 python -m pip install -r requirements-windows.txt
